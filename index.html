@@ -1321,7 +1321,9 @@ function makeArm(sx){
   avMesh(new THREE.SphereGeometry(0.08, 10, 8), skinMat, wrist, 0, -0.03, 0);
   return { shoulder:shoulder, elbow:elbow, wrist:wrist };
 }
-var armL = makeArm(-0.37), armR = makeArm(0.37);
+/* the avatar faces +z, so ITS right-hand side is -x: armR (the sword arm)
+   sits at -0.37 and armL at +0.37 */
+var armL = makeArm(0.37), armR = makeArm(-0.37);
 scene.add(avatar);
 var walkPhase = 0, moveBlend = 0;
 var spineTwist = 0, spineLean = 0; /* written by updateAvatar, read for head stabilisation */
@@ -1355,12 +1357,12 @@ function poseLeg(leg, ph, blend, airPose){
 function poseArm(arm, ph, blend, isSwordArm){
   /* shoulder swings opposite the same-side leg */
   arm.shoulder.rotation.x = Math.sin(ph) * 0.52 * blend + Math.sin(performance.now()/1000 * 1.8 + (isSwordArm ? 1 : 0)) * 0.03;
-  arm.shoulder.rotation.z = (arm === armL ? 0.10 : -0.10) + Math.sin(ph) * 0.04 * blend;
+  arm.shoulder.rotation.z = (arm === armL ? -0.10 : 0.10) + Math.sin(ph) * 0.04 * blend;
   /* elbow: a natural carry bend that deepens as the arm swings forward,
      so the forearm never hangs like a rigid stick */
   var fwd = clamp(-Math.sin(ph), 0, 1);
   arm.elbow.rotation.x = -(0.38 + fwd * 0.45 * blend + (isSwordArm ? 0.18 : 0)) - 0.10 * blend;
-  arm.elbow.rotation.z = (arm === armL ? 0.06 : -0.06);
+  arm.elbow.rotation.z = (arm === armL ? -0.06 : 0.06);
   /* wrist: slight lag behind the elbow, keeps the hand loose */
   arm.wrist.rotation.x = Math.sin(ph - 0.6) * 0.14 * blend - 0.08;
 }
@@ -1405,16 +1407,16 @@ function updateAvatar(dt, t){
   poseLeg(legR, ph + Math.PI, moveBlend, airPose);
   if (airPose){
     armL.shoulder.rotation.x = -0.85; armL.elbow.rotation.x = -0.55; armL.wrist.rotation.x = -0.1;
-    armL.shoulder.rotation.z = 0.28;
+    armL.shoulder.rotation.z = -0.28;
   } else {
-    poseArm(armL, ph, moveBlend, false);
+    poseArm(armL, ph + Math.PI, moveBlend, false);
   }
   /* right (sword) arm base pose; updateSword blends the swing over it */
   if (airPose){
-    armR.shoulder.rotation.x = -0.4; armR.shoulder.rotation.z = -0.2;
+    armR.shoulder.rotation.x = -0.4; armR.shoulder.rotation.z = 0.2;
     armR.elbow.rotation.x = -0.7; armR.wrist.rotation.x = -0.1;
   } else {
-    poseArm(armR, ph + Math.PI, moveBlend, true);
+    poseArm(armR, ph, moveBlend, true);
   }
 
   /* --- head stabilisation: counter the spine so the gaze stays level,
@@ -1561,46 +1563,70 @@ function applySwordHit(){
   }
   return hits;
 }
-/* ---- swing keyframes, mirrored by swing direction d ----
-   One pose carries EVERY channel the swing drives, so any two poses
-   can be blended without a channel popping in or out mid-swing. The
-   old code snapped the follow-through pose in at full strength and
-   never drove elbow.z during the cut at all — two visible jerks,
-   worst on a whiff where no hit-stop masked them.
-   sh/el/wr = right shoulder / elbow / wrist (absolute rotations),
-   spY/spX = spine twist / lean added over the walk pose, hipY =
-   pelvis twist added over the walk pose, dip = pelvis drop,
-   aLz/aLe = offsets added to the left arm's walk pose.
-   Pelvis and spine now twist the SAME way (hipY keeps spY's sign at
-   ~60% of its size): the whole trunk rotates as one unit, pelvis
-   leading. The old poses twisted them against each other — spine
-   +0.68 against pelvis -0.48 — wringing the waist like a towel while
-   the legs faced the other way; that counter-twist was the biggest
-   single source of the "wrong" look. The extremes are also trimmed
-   a little (shoulder -143° -> -132°, elbow fold -117° -> -108°) so
-   no joint sits at its anatomical stop, while the lateral sweep
-   stays wide — the diagonal is still a big one. */
-function swingKeyframes(d){
-  return {
-    windup: { shX:-2.30, shY:-0.82*d, shZ:-0.78*d, elX:-1.88, elZ:-0.10*d, wrX:0.52, wrZ:0.34*d,
-              spY:0.52*d, spX:-0.08, hipY:0.31*d, dip:0.05, aLz:-0.12*d, aLe:-0.10 },
-    cut:    { shX:1.00, shY:0.80*d, shZ:0.58*d, elX:-0.10, elZ:0.06*d, wrX:-0.42, wrZ:-0.26*d,
-              spY:-0.55*d, spX:0.22, hipY:-0.33*d, dip:0.05, aLz:0.16*d, aLe:-0.30 },
-    follow: { shX:1.16, shY:0.92*d, shZ:0.66*d, elX:-0.22, elZ:0.08*d, wrX:-0.30, wrZ:-0.20*d,
-              spY:-0.60*d, spX:0.24, hipY:-0.36*d, dip:0.055, aLz:0.20*d, aLe:-0.35 }
-  };
-}
+/* ---- swing track: a diagonal slash, sampled along its path ----
+   The swing used to be three hand-tuned Euler poses (wind-up / cut /
+   follow) blended straight into each other. Stacked shoulder x/y/z
+   angles do not interpolate along anything sensible: the blade went
+   up over the head and chopped down vertically while the HAND ended at
+   shoulder height out to the side (or behind the back on the mirrored
+   swing). That was the "wrong" look.
+   Now each swing is six poses sampled along one designed path — the
+   hand travels an arc from above one shoulder down to the opposite
+   hip, the blade sweeps 190 degrees in the same tilted plane, the arm
+   is straight at the moment the blade points forward, and the trunk
+   unwinds the same way the blade goes. The joint angles were solved
+   numerically against that path (forward kinematics of this exact
+   rig), so the fist and the blade tip both stay on it.
+     dir +1: forehand — high on the sword side -> low across the body
+     dir -1: backhand — high over the other shoulder -> low sword side
+   Row = [shX, shY, shZ, elX, wrX, wrZ, spY] at u = 0, .2, .4, .6, .8, 1
+   (u = 0 is the wind-up pose, u ~ 0.5 the impact, u = 1 the finish).
+   The rows were solved for an arm on the +x side; the sword arm is on
+   -x (the avatar's right), so every sideways channel — shY, shZ, wrZ,
+   spY, hipY, aLz — is negated when the track is built below. */
+var SWING_ROWS = {
+  '1': [
+    [-1.18,  0.34, -0.50, -1.59, 0.95, -0.80,  0.45],
+    [-1.23,  0.41, -0.41, -1.15, 1.30, -0.80,  0.26],
+    [-1.31,  0.50, -0.31, -0.40, 1.32, -0.81,  0.07],
+    [-1.09,  0.60, -0.36, -0.11, 1.33, -0.81, -0.12],
+    [-0.69,  0.61, -0.49, -0.11, 1.34, -0.81, -0.31],
+    [-0.30,  0.49, -0.61, -0.11, 1.33, -0.81, -0.50]
+  ],
+  '-1': [
+    [-1.87, -0.95, -0.39, -1.51, 1.35, -0.81, -0.45],
+    [-1.58, -0.59, -0.38, -1.01, 1.35, -0.81, -0.28],
+    [-1.55, -0.05, -0.38, -0.12, 1.31, -0.80, -0.11],
+    [-1.11,  0.43, -0.36, -0.11, 1.33, -0.80,  0.06],
+    [-0.73,  0.80, -0.45, -0.11, 1.33, -0.74,  0.23],
+    [-0.16,  1.18, -0.77, -0.11, 1.32, -0.44,  0.40]
+  ]
+};
 var SWING_CH = ['shX','shY','shZ','elX','elZ','wrX','wrZ','spY','spX','hipY','dip','aLz','aLe'];
-/* blend pose A -> B. During the cut the elbow and wrist run on their
-   own delayed factors (they extend late — that lag is the whip);
-   every other segment moves all channels on one shared factor. */
-function blendPose(A, B, eMain, eElbow, eWrist, out){
-  for (var i=0;i<SWING_CH.length;i++){
-    var ch = SWING_CH[i];
-    var e = (ch === 'elX' || ch === 'elZ') ? eElbow : (ch === 'wrX' || ch === 'wrZ') ? eWrist : eMain;
-    out[ch] = lerp(A[ch], B[ch], e);
-  }
+/* expand the rows into full poses: one pose carries EVERY channel the
+   swing drives, so any two can be blended without a channel popping.
+   sh/el/wr = sword-arm shoulder / elbow / wrist (absolute rotations),
+   spY/spX = spine twist / lean added over the walk pose, hipY = pelvis
+   twist (same way as the spine, 60% of it — the trunk turns as one
+   unit), dip = pelvis drop, aLz/aLe = offsets on the other arm. */
+var SWING_TRACK = {};
+[1, -1].forEach(function(d){
+  SWING_TRACK[d] = SWING_ROWS[d].map(function(r, i, rows){
+    var u = i / (rows.length - 1);
+    return { shX:r[0], shY:-r[1], shZ:-r[2], elX:r[3], elZ:0, wrX:r[4], wrZ:-r[5],
+             spY:-r[6], spX:lerp(-0.06, 0.20, u), hipY:-r[6] * 0.6, dip:0.05,
+             aLz:-lerp(-0.12, 0.20, u) * d, aLe:lerp(-0.10, -0.35, u) };
+  });
+});
+function blendPose(A, B, e, out){
+  for (var i=0;i<SWING_CH.length;i++){ var ch = SWING_CH[i]; out[ch] = lerp(A[ch], B[ch], e); }
   return out;
+}
+/* pose at path position u (0..1) of a swing track */
+function sampleSwing(track, u, out){
+  var f = clamp(u, 0, 1) * (track.length - 1);
+  var i = Math.min(track.length - 2, Math.floor(f));
+  return blendPose(track[i], track[i + 1], f - i, out);
 }
 /* the live walk/idle pose, in the same channel shape: the swing
    starts from it and recovers back into it, so walking never jars */
@@ -1628,55 +1654,42 @@ function applySwingPose(P){
   armL.shoulder.rotation.z += P.aLz;
   armL.elbow.rotation.x += P.aLe;
 }
+var SWING_STRIKE = SWING_CUT + SWING_FOLLOW; /* the slash itself: one continuous motion */
 function updateSword(dt, t){
   if (attackCd > 0) attackCd -= dt;
   updateTrail(dt);
   if (swingT < 0) return;
-  /* hit-stop: a few frozen frames at the moment of contact sell the hit */
-  if (hitStopT > 0){ hitStopT -= dt; return; }
-  swingT += dt;
-  var K = swingKeyframes(swingDir);
+  /* hit-stop: a few frozen frames at the moment of contact sell the hit.
+     Time stops but the pose is still applied below — updateAvatar has
+     just reset the arm to its walk pose, so returning early here (as the
+     old code did) made the arm flick down to the hip for those frames. */
+  var frozen = hitStopT > 0;
+  if (frozen) hitStopT -= dt; else swingT += dt;
+  var track = SWING_TRACK[swingDir];
   var base = swingBasePose();
   var P = {};
   if (swingT < SWING_WINDUP){
-    /* anticipation: coil into the wind-up and SETTLE there — a cubic
-       ease-out over a slightly longer wind-up, so the pose arrives
-       and holds a beat instead of snapping into place */
+    /* anticipation: coil into the wind-up and settle there (ease-out) */
     var w = swingT / SWING_WINDUP, we = 1 - Math.pow(1 - w, 3);
-    applySwingPose(blendPose(base, K.windup, we, we, we, P));
-  } else if (swingT < SWING_WINDUP + SWING_CUT){
-    /* the cut: trunk and shoulder untwist on an ease-out CUBIC (the
-       old quartic had already covered ~90% of the arc when the hit
-       landed — the blade teleported, then drifted). The elbow stays
-       folded for the first quarter and extends through the middle;
-       the wrist uncocks last of all. That shoulder -> elbow -> wrist
-       sequence carries the tip along one clean diagonal plane. */
+    applySwingPose(blendPose(base, track[0], we, P));
+  } else if (swingT < SWING_WINDUP + SWING_STRIKE){
+    /* the slash: ONE pass along the track. A short ease-in off the
+       wind-up, fastest as the blade comes through the front, then it
+       decelerates into the finish instead of stopping dead. */
     if (!whooshDone){ whooshDone = true; sndSwing(); }
-    var s = (swingT - SWING_WINDUP) / SWING_CUT;
-    var se = 1 - Math.pow(1 - s, 3);
-    var ee = clamp((s - 0.25) / 0.75, 0, 1); ee = ee * ee * (3 - 2 * ee);
-    var we2 = clamp((s - 0.35) / 0.65, 0, 1); we2 = 1 - Math.pow(1 - we2, 2);
-    applySwingPose(blendPose(K.windup, K.cut, se, ee, we2, P));
-    trailSample(0.55 + 0.45 * Math.sin(s * Math.PI));
-    if (!swingHitDone && s >= 0.5){
+    var s = (swingT - SWING_WINDUP) / SWING_STRIKE;
+    var u = 1 - Math.pow(1 - Math.pow(s, 1.25), 2);
+    applySwingPose(sampleSwing(track, u, P));
+    if (!frozen) trailSample(0.30 + 0.70 * Math.sin(Math.min(1, u * 1.15) * Math.PI));
+    if (!swingHitDone && u >= 0.45){               /* blade is pointing forward */
       swingHitDone = true;
-      if (applySwordHit() > 0) hitStopT = 0.05;      /* brief freeze on contact */
+      if (applySwordHit() > 0) hitStopT = 0.05;    /* brief freeze on contact */
     }
-  } else if (swingT < SWING_WINDUP + SWING_CUT + SWING_FOLLOW){
-    /* follow-through: EASE from the impact pose into the overshoot
-       pose — the blade decelerates through the target instead of
-       stopping dead on it (the old code applied this pose at full
-       strength in a single frame) */
-    var f = (swingT - SWING_WINDUP - SWING_CUT) / SWING_FOLLOW;
-    var fe = 1 - Math.pow(1 - f, 2);
-    applySwingPose(blendPose(K.cut, K.follow, fe, fe, fe, P));
-    trailSample(0.30);
   } else if (swingT < SWING_TOTAL){
-    /* recovery: everything eases home together on one smoothstep,
-       the elbow re-bending a touch ahead of the rest */
-    var r = (swingT - SWING_WINDUP - SWING_CUT - SWING_FOLLOW) / SWING_RECOVER;
+    /* recovery: everything eases home together on one smoothstep */
+    var r = (swingT - SWING_WINDUP - SWING_STRIKE) / SWING_RECOVER;
     var re = r * r * (3 - 2 * r);
-    applySwingPose(blendPose(K.follow, base, re, Math.min(1, re * 1.2), re, P));
+    applySwingPose(blendPose(track[track.length - 1], base, re, P));
   } else {
     swingT = -1;
     armR.shoulder.rotation.y = 0;
