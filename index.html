@@ -407,7 +407,7 @@
   <div class="panel">
     <p class="kicker">THIRD-PERSON EXPLORATION</p>
     <h1>クリスタルの森</h1>
-    <p class="lead">三人称で森と古代遺跡を歩き回る探索ゲーム。自分のキャラクターを後ろから追うカメラで操作する。散らばったクリスタルをすべて集めて、中央の神殿に戻ればクリア。全2ステージで、ステージ1「クリスタルの森」をクリアするとステージ2「月夜の遺跡」に進める。森を彷徨う雑魚敵は、近づくと襲ってくる。体力はハート5個分で、敵の攻撃1回で半分減り、10回受けるとゲームオーバー。敵の体力は頭上のゲージで分かり、剣で2回斬ると倒せる。</p>
+    <p class="lead">三人称で森と古代遺跡を歩き回る探索ゲーム。自分のキャラクターを後ろから追うカメラで操作する。散らばったクリスタルをすべて集めて、中央の神殿に戻ればクリア。全2ステージで、ステージ1「クリスタルの森」とステージ2「月夜の遺跡」のどちらからでも始められる。森を彷徨う雑魚敵は、近づくと襲ってくる。体力はハート5個分で、敵の攻撃1回で半分減り、10回受けるとゲームオーバー。敵の体力は頭上のゲージで分かり、剣で2回斬ると倒せる。</p>
     <p class="landnote">横向き（ランドスケープ）前提のゲームです。スマホは横向きに持ち、左スティックと右ボタンで両手操作してください。</p>
     <p class="homenote" id="homeNote" hidden>iPhoneでは、Safariの<b>共有ボタン</b>から<b>「ホーム画面に追加」</b>して、ホーム画面のアイコンから開くと<b>全画面</b>で遊べます。</p>
     <div class="howto">
@@ -419,8 +419,8 @@
       <div><b>体力</b>ハート5個。敵の攻撃1回で半分減り、10回でゲームオーバー</div>
       <div><b>敵の体力</b>頭上のゲージで表示。剣2回で撃破</div>
     </div>
-    <button class="bigbtn" id="btnStart" type="button">探索をはじめる</button>
-    <button class="bigbtn ghost" id="btnStage2" type="button" hidden>ステージ2「月夜の遺跡」から始める</button>
+    <button class="bigbtn" id="btnStart" type="button">ステージ1「クリスタルの森」をはじめる</button>
+    <button class="bigbtn ghost" id="btnStage2" type="button">ステージ2「月夜の遺跡」をはじめる</button>
   </div>
 </div>
 
@@ -2387,15 +2387,8 @@ function startStage(idx){
   startGame();
   toast('ステージ' + (idx+1) + ' ― ' + STAGES[idx].name, 2400);
 }
-/* stage 2 can be started from the title once stage 1 has been cleared
-   on this device (remembered in localStorage when available) */
+/* either stage can be picked from the title screen */
 var btnStage2 = document.getElementById('btnStage2');
-function stage2Unlocked(){ try{ return localStorage.getItem('crystalForest.stage2') === '1'; }catch(e){ return false; } }
-function unlockStage2(){
-  try{ localStorage.setItem('crystalForest.stage2', '1'); }catch(e){}
-  btnStage2.hidden = false;
-}
-if (stage2Unlocked()) btnStage2.hidden = false;
 function resetGame(){
   player.x = 0; player.z = 18; player.y = 0; player.vy = 0;
   player.yaw = 0; player.pitch = 0; player.vx = 0; player.vz = 0; player.grounded = true;
@@ -2433,7 +2426,6 @@ function winGame(){
   document.getElementById('btnNext').textContent = isLast
     ? 'ステージ1から遊ぶ'
     : 'ステージ' + (stageIdx+2) + '「' + STAGES[stageIdx+1].name + '」へ進む';
-  if (stageIdx === 0) unlockStage2();
   clearOverlay.style.display = 'flex';
   sndWin();
 }
