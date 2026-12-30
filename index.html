@@ -204,6 +204,9 @@
   .enemy-hp.red .ehp-name{ color:#ffd6cf; }
   .enemy-hp.red .ehp-fill{ background:#ff6a5c; }
   .enemy-hp.red.hurt .ehp-fill{ background:#ffb03a; }
+  .enemy-hp.magma .ehp-name{ color:#ffe2b0; }
+  .enemy-hp.magma .ehp-fill{ background:#ff9a2a; }
+  .enemy-hp.magma.hurt .ehp-fill{ background:#fff0a0; }
 
   /* ---------- game over ---------- */
   #gameoverOverlay{ display:none; }
@@ -407,7 +410,7 @@
   <div class="panel">
     <p class="kicker">THIRD-PERSON EXPLORATION</p>
     <h1>クリスタルの森</h1>
-    <p class="lead">三人称で森と古代遺跡を歩き回る探索ゲーム。自分のキャラクターを後ろから追うカメラで操作する。散らばったクリスタルをすべて集めて、中央の神殿に戻ればクリア。全2ステージで、ステージ1「クリスタルの森」とステージ2「月夜の遺跡」のどちらからでも始められる。森を彷徨う雑魚敵は、近づくと襲ってくる。体力はハート5個分で、敵の攻撃1回で半分減り、10回受けるとゲームオーバー。敵の体力は頭上のゲージで分かり、剣で2回斬ると倒せる。</p>
+    <p class="lead">三人称で森と古代遺跡を歩き回る探索ゲーム。自分のキャラクターを後ろから追うカメラで操作する。散らばったクリスタルをすべて集めて、中央の神殿に戻ればクリア。全3ステージ（ステージ1「クリスタルの森」、ステージ2「月夜の遺跡」、ステージ3「灼熱の溶岩地帯」）で、どのステージからでも始められる。森を彷徨う雑魚敵は、近づくと襲ってくる。体力はハート5個分で、敵の攻撃1回で半分減り、10回受けるとゲームオーバー。敵の体力は頭上のゲージで分かり、剣で2回斬ると倒せる。</p>
     <p class="landnote">横向き（ランドスケープ）前提のゲームです。スマホは横向きに持ち、左スティックと右ボタンで両手操作してください。</p>
     <p class="homenote" id="homeNote" hidden>iPhoneでは、Safariの<b>共有ボタン</b>から<b>「ホーム画面に追加」</b>して、ホーム画面のアイコンから開くと<b>全画面</b>で遊べます。</p>
     <div class="howto">
@@ -418,9 +421,11 @@
       <div><b>ジャンプ</b>PC: スペース<br>スマホ: ジャンプボタン</div>
       <div><b>体力</b>ハート5個。敵の攻撃1回で半分減り、10回でゲームオーバー</div>
       <div><b>敵の体力</b>頭上のゲージで表示。剣2回で撃破</div>
+      <div><b>溶岩（ステージ3）</b>踏むとダメージ。ジャンプで飛び越えるか、石橋を渡る</div>
     </div>
     <button class="bigbtn" id="btnStart" type="button">ステージ1「クリスタルの森」をはじめる</button>
     <button class="bigbtn ghost" id="btnStage2" type="button">ステージ2「月夜の遺跡」をはじめる</button>
+    <button class="bigbtn ghost" id="btnStage3" type="button">ステージ3「灼熱の溶岩地帯」をはじめる</button>
   </div>
 </div>
 
@@ -884,8 +889,8 @@ while (placedTrees < 52 && guard++ < 600){
 }
 /* rocks */
 var rockGeo = new THREE.DodecahedronGeometry(1, 0);
-function makeRock(x,z,s){
-  var r = new THREE.Mesh(rockGeo, M.rock);
+function makeRock(x,z,s,mat){
+  var r = new THREE.Mesh(rockGeo, mat || M.rock);
   r.position.set(x, s*0.45, z); r.scale.set(s, s*srange(0.6,0.85), s);
   r.rotation.set(srand()*3, srand()*3, srand()*3);
   r.castShadow = true; r.receiveShadow = true;
@@ -986,16 +991,22 @@ function makeSlimeTex(base, blobs, speck){ return canvasTex(256, function(g,s){
 }); }
 var slimeTex = makeSlimeTex('#5da34d', ['rgba(121,193,99,', 'rgba(75,143,62,', 'rgba(143,209,122,', 'rgba(63,125,56,'], 'rgba(30,70,26,0.12)');
 var slimeTexRed = makeSlimeTex('#c4473b', ['rgba(235,124,98,', 'rgba(164,50,44,', 'rgba(246,156,124,', 'rgba(134,38,40,'], 'rgba(86,18,16,0.14)');
-/* enemy kinds: the green slime of stage 1, and the tougher red slime that
+var slimeTexMagma = makeSlimeTex('#2c1b17', ['rgba(255,120,30,', 'rgba(255,196,70,', 'rgba(58,24,18,', 'rgba(232,72,20,'], 'rgba(255,200,90,0.16)');
+/* enemy kinds: the green slime of stage 1, the tougher red slime that
    guards the far crystals of stage 2 (3 HP, faster, notices the player
-   from further away). A spot picks its kind with `kind:'red'`. */
+   from further away), and the magma slime of stage 3 (3 HP, faster
+   still). A spot picks its kind with `kind:'red'` / `kind:'magma'`. */
 var ENEMY_KINDS = {
   green: { name:'スライム', cls:'', hp:2, speedMul:1, aggro:10, tex:slimeTex,
            tints:[0xffffff, 0xf4ffd8, 0xe6f9ff, 0xfff3d8], flash:0xff4030,
            gel:0x3f8f3a, gelEm:0x1d5c22, bubble:0xd8ffc8, spot:0x8fd06f, skirt:0x47853c },
   red:   { name:'紅スライム', cls:' red', hp:3, speedMul:1.35, aggro:14, tex:slimeTexRed,
            tints:[0xffffff, 0xffeadf], flash:0xffc890,
-           gel:0x9a2e2a, gelEm:0x6a1512, bubble:0xffd9cc, spot:0xf08a6c, skirt:0x97382f }
+           gel:0x9a2e2a, gelEm:0x6a1512, bubble:0xffd9cc, spot:0xf08a6c, skirt:0x97382f },
+  magma: { name:'マグマスライム', cls:' magma', hp:3, speedMul:1.5, aggro:15, tex:slimeTexMagma,
+           tints:[0xffffff, 0xffe2c4], flash:0xffffff,
+           gel:0xff7a1a, gelEm:0xff5a00, bubble:0xffd08a, spot:0xff9a3a, skirt:0x3a1c14,
+           stem:0x2a1c18, leaf:new THREE.MeshStandardMaterial({ color:0x3a2620, roughness:0.9, metalness:0 }) }
 };
 var enemyEyeWhite = new THREE.MeshStandardMaterial({ color:0xffffff, roughness:0.4, metalness:0 });
 var enemyEyeBlack = new THREE.MeshStandardMaterial({ color:0x14201a, roughness:0.4, metalness:0 });
@@ -1067,7 +1078,7 @@ function makeEnemy(spot, idx){
   mouth.position.set(0, -0.08, 0.53); body.add(mouth);
   /* sprout on top: a TWO-SEGMENT stem (base joint + tip joint) so it
      bends with a lag behind the body's bounce instead of riding rigidly */
-  var stemMat = new THREE.MeshStandardMaterial({ color:0x3f7d38, roughness:0.6, metalness:0 });
+  var stemMat = new THREE.MeshStandardMaterial({ color:K.stem || 0x3f7d38, roughness:0.6, metalness:0 });
   var stemBase = new THREE.Group(); stemBase.position.set(0.02, 0.56, 0); stemBase.rotation.z = 0.18; body.add(stemBase);
   var stemSeg1 = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.026, 0.11, 6), stemMat);
   stemSeg1.position.y = 0.05; stemBase.add(stemSeg1);
@@ -1075,7 +1086,7 @@ function makeEnemy(spot, idx){
   var stemSeg2 = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.019, 0.10, 6), stemMat);
   stemSeg2.position.y = 0.04; stemTip.add(stemSeg2);
   [-1, 1].forEach(function(sd){
-    var lf = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), M.leaf2);
+    var lf = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), K.leaf || M.leaf2);
     lf.position.set(sd*0.10, 0.10, 0); lf.scale.set(1.4, 0.32, 0.7);
     lf.rotation.z = sd * 0.5; lf.castShadow = true; stemTip.add(lf);
   });
@@ -1218,6 +1229,214 @@ var nightSky = new THREE.Group(); nightSky.visible = false; scene.add(nightSky);
   halo.scale.set(95, 95, 1); halo.position.copy(moon.position); nightSky.add(halo);
 })();
 
+/* ================= stage 3: scorching lava field =================
+   Same clearing, shrine and paths again, but the grass is swapped for
+   black basalt (`groundMat`) and the stage is cut up by lava: pools, two
+   rivers, and moats around some of the crystals. Lava is a hazard, not a
+   wall — standing in it costs half a heart per hit (see checkLava), so
+   narrow lava is jumped and the wide crossings have stone bridges.
+   Hazards are circles or rings ({x,z,r,inner}) in `lava3`; `lavaSafe3`
+   holds the circles covered by a bridge. Slimes are not hurt by lava. */
+stageRoot = new THREE.Group(); stageRoot.visible = false; scene.add(stageRoot);
+colliders = []; crystals = []; enemies = [];
+for (var s3i=0; s3i<4; s3i++){ /* the shared shrine's pillars */
+  var s3a = s3i/4 * Math.PI*2 + Math.PI/4;
+  addCollider(Math.cos(s3a)*2.7, Math.sin(s3a)*2.7, 0.6);
+}
+var basaltTex = canvasTex(256, function(g,s){
+  g.fillStyle = '#3d3534'; g.fillRect(0,0,s,s);
+  for (var i=0;i<1700;i++){
+    var v = Math.random();
+    g.fillStyle = v<0.5 ? 'rgba(22,18,18,0.5)' : (v<0.85 ? 'rgba(92,80,76,0.4)' : 'rgba(128,74,52,0.3)');
+    g.fillRect(Math.random()*s, Math.random()*s, rand(2,6), rand(2,6));
+  }
+  /* cooled-crust cracks, a few still faintly glowing */
+  for (var k=0;k<16;k++){
+    var cx = Math.random()*s, cy = Math.random()*s;
+    g.strokeStyle = k%4 === 0 ? 'rgba(255,104,28,0.5)' : 'rgba(12,8,8,0.7)';
+    g.lineWidth = rand(1, 2.4);
+    g.beginPath(); g.moveTo(cx, cy);
+    for (var q=0;q<5;q++){ cx += rand(-26,26); cy += rand(-26,26); g.lineTo(cx, cy); }
+    g.stroke();
+  }
+});
+basaltTex.repeat.set(20,20);
+var lavaTex = canvasTex(256, function(g,s){
+  g.fillStyle = '#ec4a0c'; g.fillRect(0,0,s,s);
+  /* blobs are drawn wrapped around the edges so the texture tiles */
+  function blob(x, y, r, c0, c1){
+    for (var ox=-1; ox<=1; ox++) for (var oy=-1; oy<=1; oy++){
+      var bx = x + ox*s, by = y + oy*s;
+      var bg = g.createRadialGradient(bx,by,1,bx,by,r);
+      bg.addColorStop(0, c0); bg.addColorStop(1, c1);
+      g.fillStyle = bg; g.beginPath(); g.arc(bx,by,r,0,7); g.fill();
+    }
+  }
+  for (var i=0;i<26;i++) blob(Math.random()*s, Math.random()*s, rand(18,46), 'rgba(255,220,96,0.9)', 'rgba(255,150,30,0)');
+  for (var j=0;j<20;j++) blob(Math.random()*s, Math.random()*s, rand(10,28), 'rgba(64,12,6,0.85)', 'rgba(120,30,8,0)');
+  for (var k=0;k<30;k++) blob(Math.random()*s, Math.random()*s, rand(2,6), 'rgba(255,250,200,0.9)', 'rgba(255,220,120,0)');
+});
+M.basaltGround = new THREE.MeshStandardMaterial({ map:basaltTex, roughness:0.95, metalness:0 });
+M.basalt = new THREE.MeshStandardMaterial({ color:0x3a3433, roughness:0.9, metalness:0, flatShading:true });
+M.char = new THREE.MeshStandardMaterial({ color:0x221a18, roughness:1, metalness:0 });
+M.lava = new THREE.MeshBasicMaterial({ map:lavaTex, toneMapped:false });
+M.lavaRim = new THREE.MeshBasicMaterial({ color:0x150d0c });
+M.crystal3 = new THREE.MeshStandardMaterial({ color:0xd4f0ff, emissive:0x3aa8ff, emissiveIntensity:2.0, roughness:0.15, metalness:0.1 });
+
+var crystalSpots3 = [
+  {x:-8, z:10}, {x:12, z:-9}, {x:-19, z:-7}, {x:26, z:10}, {x:-31, z:15},
+  {x:9, z:33}, {x:-12, z:-34}, {x:36, z:-24}, {x:-38, z:-22}, {x:20, z:-40}
+];
+var enemySpots3 = [
+  {x:9, z:6, kind:'red'}, {x:-13, z:15, kind:'red'}, {x:5, z:27, kind:'red'}, {x:-22, z:-3, kind:'red'}, {x:10, z:-14, kind:'red'},
+  {x:31, z:5, kind:'magma'}, {x:-27, z:9, kind:'magma'}, {x:12, z:38, kind:'magma'}, {x:-18, z:-30, kind:'magma'},
+  {x:32, z:-20, kind:'magma'}, {x:-29, z:-15, kind:'magma'}, {x:24, z:-36, kind:'magma'}, {x:-6, z:-30, kind:'magma'}, {x:40, z:14, kind:'magma'}
+];
+reserved = [ {x:0,z:0,r:9}, {x:0,z:18,r:5} ];
+crystalSpots3.forEach(function(s){ reserved.push({x:s.x, z:s.z, r:3.4}); });
+enemySpots3.forEach(function(s){ reserved.push({x:s.x, z:s.z, r:1.6}); });
+
+/* All lava is merged into two flat meshes (the glowing surface and a dark
+   crust rim just under it) so a river of many circles is still only two
+   draw calls. UVs come from world position, so overlapping pieces show
+   the same texels and their coplanar overlap never shimmers. */
+var lava3 = [], lavaSafe3 = [], lavaGlows = [];
+var lavaParts = { pos:[], uv:[], idx:[] }, rimParts = { pos:[], uv:[], idx:[] };
+function addFlat(parts, geo, cx, cz){
+  var p = geo.attributes.position, base = parts.pos.length/3, i;
+  for (i=0;i<p.count;i++){
+    var wx = cx + p.getX(i), wz = cz - p.getY(i);
+    parts.pos.push(wx, 0, wz); parts.uv.push(wx/10, wz/10);
+  }
+  if (geo.index) for (i=0;i<geo.index.count;i++) parts.idx.push(base + geo.index.getX(i));
+  else for (i=0;i<p.count;i++) parts.idx.push(base + i);
+  geo.dispose();
+}
+function flatMesh(parts, mat, y){
+  var g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(parts.pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(parts.uv, 2));
+  g.setIndex(parts.idx);
+  var m = new THREE.Mesh(g, mat); m.position.y = y; stageRoot.add(m);
+}
+/* a lava pool (inner = 0) or a ring-shaped moat around an island */
+function lavaPool(x, z, r, inner, quiet){
+  inner = inner || 0;
+  if (inner){
+    addFlat(lavaParts, new THREE.RingGeometry(inner, r, 44), x, z);
+    addFlat(rimParts, new THREE.RingGeometry(inner - 0.3, r + 0.35, 44), x, z);
+  } else {
+    addFlat(lavaParts, new THREE.CircleGeometry(r, 28), x, z);
+    addFlat(rimParts, new THREE.CircleGeometry(r + 0.35, 28), x, z);
+  }
+  lava3.push({x:x, z:z, r:r, inner:inner});
+  reserved.push({x:x, z:z, r:r + 1.3});
+  if (!quiet){
+    var gl = new THREE.Sprite(new THREE.SpriteMaterial({ map:glowTex, color:0xff5a1a, transparent:true, opacity:0.3, depthWrite:false, blending:THREE.AdditiveBlending }));
+    gl.scale.set(r*2.7, r*1.35, 1); gl.position.set(x, 0.7, z); stageRoot.add(gl);
+    lavaGlows.push({ spr:gl, phase:lavaGlows.length*1.9 });
+  }
+}
+/* a lava river: a chain of small pools along a polyline */
+function lavaRiver(pts, r){
+  for (var k=0;k<pts.length-1;k++){
+    var ax = pts[k][0], az = pts[k][1], dx = pts[k+1][0]-ax, dz = pts[k+1][1]-az;
+    var n = Math.max(1, Math.ceil(Math.hypot(dx, dz)/(r*0.8)));
+    for (var j=0;j<=n;j++) lavaPool(ax + dx*j/n, az + dz*j/n, r, 0, true);
+  }
+}
+/* a stone slab lying across lava; `a` is the direction of its length */
+function bridge(x, z, a, len, wid){
+  var b = new THREE.Mesh(new THREE.BoxGeometry(len, 0.1, wid), M.stone);
+  b.position.set(x, 0.05, z); b.rotation.y = -a; b.receiveShadow = true; stageRoot.add(b);
+  var n = Math.max(1, Math.ceil(len/1.2));
+  for (var j=0;j<=n;j++){
+    var f = j/n - 0.5;
+    lavaSafe3.push({x:x + Math.cos(a)*len*f, z:z + Math.sin(a)*len*f, r:wid/2 + 0.1});
+  }
+  reserved.push({x:x, z:z, r:len/2 + 1});
+}
+/* moats around two crystals (narrow: jump them) and the big north-west
+   lake, whose island crystal is reached by the causeway on its south */
+lavaPool(26, 10, 4.9, 2.7);
+lavaPool(-12, -34, 4.9, 2.7);
+lavaPool(-38, -22, 7, 2.8);
+bridge(-38, -17.1, Math.PI/2, 5.2, 2.2);
+/* open pools */
+lavaPool(-30, 25, 6); lavaPool(14, 20, 3.5); lavaPool(34, 34, 5); lavaPool(-14, 41, 4);
+lavaPool(38, -6, 4); lavaPool(-44, 7, 3.5); lavaPool(6, -46, 3.5);
+lavaPool(16, -25, 3); lavaPool(20, -16, 3.2);
+/* river from the lake across the north path, and one across the east path
+   down into the east moat; each path crossing has a bridge */
+lavaRiver([[-31.5,-20.5], [-20,-18], [-8,-21], [0,-21.5], [10,-23], [14,-24.4]], 1.25);
+bridge(0, -21.5, Math.PI/2, 4.6, 3.4);
+lavaRiver([[19.6,-13.4], [18.5,-3], [18.5,3], [22,7.4]], 1.25);
+bridge(18.5, 0, 0, 4.6, 3.4);
+flatMesh(rimParts, M.lavaRim, 0.03);
+flatMesh(lavaParts, M.lava, 0.04);
+
+/* charred dead trees, basalt column clusters and dark rocks */
+function makeDeadTree(x, z, s){
+  var g = new THREE.Group();
+  var trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.34, 3.8, 6), M.char);
+  trunk.position.y = 1.9; trunk.castShadow = true; g.add(trunk);
+  for (var b=0;b<3;b++){
+    var piv = new THREE.Group();
+    piv.position.y = 1.7 + b*0.65; piv.rotation.y = srand()*Math.PI*2;
+    var br = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.09, 1.5 - b*0.3, 5), M.char);
+    br.rotation.z = srange(0.7, 1.1); br.position.set(-0.55 + b*0.1, 0.42, 0); br.castShadow = true;
+    piv.add(br); g.add(piv);
+  }
+  g.position.set(x, 0, z); g.scale.setScalar(s); g.rotation.z = srange(-0.07, 0.07);
+  stageRoot.add(g);
+  addCollider(x, z, 0.45*s);
+}
+function basaltCluster(x, z){
+  var n = 4 + (srand()*3|0);
+  for (var i=0;i<n;i++){
+    var a = i/n * Math.PI*2 + srand(), d = i === 0 ? 0 : srange(0.75, 1.05), h = srange(1.2, 5.2);
+    var col = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, h, 6), M.basalt);
+    col.position.set(x + Math.cos(a)*d, h/2, z + Math.sin(a)*d); col.rotation.y = srand();
+    col.castShadow = true; col.receiveShadow = true; stageRoot.add(col);
+  }
+  addCollider(x, z, 1.6);
+}
+var placed3 = 0; guard = 0;
+while (placed3 < 13 && guard++ < 700){
+  var ca3 = srand()*Math.PI*2, cr3 = 11 + srand()*43;
+  var cx3 = Math.cos(ca3)*cr3, cz3 = Math.sin(ca3)*cr3;
+  if (!clearOfReserved(cx3, cz3, 2.2)) continue;
+  basaltCluster(cx3, cz3); reserved.push({x:cx3, z:cz3, r:2.4});
+  placed3++;
+}
+placed3 = 0; guard = 0;
+while (placed3 < 30 && guard++ < 700){
+  var ta3 = srand()*Math.PI*2, tr3 = 10 + srand()*45;
+  var tx3 = Math.cos(ta3)*tr3, tz3 = Math.sin(ta3)*tr3;
+  if (!clearOfReserved(tx3, tz3, 0.8)) continue;
+  makeDeadTree(tx3, tz3, srange(0.85, 1.45));
+  placed3++;
+}
+placed3 = 0; guard = 0;
+while (placed3 < 34 && guard++ < 700){
+  var ra3 = srand()*Math.PI*2, rr3 = 9 + srand()*46;
+  var rx3 = Math.cos(ra3)*rr3, rz3 = Math.sin(ra3)*rr3;
+  if (!clearOfReserved(rx3, rz3, 0.6)) continue;
+  makeRock(rx3, rz3, srange(0.5, 1.7), M.basalt);
+  placed3++;
+}
+/* a volcano on the north-west horizon, drawn unfogged as a silhouette */
+(function(){
+  var cone = new THREE.Mesh(new THREE.CylinderGeometry(13, 62, 74, 9),
+    new THREE.MeshBasicMaterial({ color:0x160a09, fog:false }));
+  cone.position.set(-96, 35, -122); stageRoot.add(cone);
+  var crater = new THREE.Sprite(new THREE.SpriteMaterial({ map:glowTex, color:0xff6a20, transparent:true, opacity:0.8, depthWrite:false, fog:false, blending:THREE.AdditiveBlending }));
+  crater.scale.set(96, 70, 1); crater.position.set(-96, 76, -122); stageRoot.add(crater);
+})();
+crystalSpots3.forEach(function(spot, idx){ makeCrystal(spot, idx, M.crystal3, 0x6cc4ff); });
+enemySpots3.forEach(makeEnemy);
+var stage3Build = { root:stageRoot, colliders:colliders, crystals:crystals, enemies:enemies };
+
 /* stage table: what applyStage swaps in. `look` drives sky, fog, lights
    and the tint of the shared ground materials. */
 var STAGES = [
@@ -1234,11 +1453,21 @@ var STAGES = [
     root:stage2Build.root, colliders:stage2Build.colliders, crystals:stage2Build.crystals, enemies:stage2Build.enemies,
     crystalMat:M.crystal2, glow:0xa88bff,
     clearTitle:'遺跡に月の光が満ちた！',
-    clearLead:'10個のクリスタルを集めて、月夜の遺跡を踏破した。全ステージクリア、おめでとう！',
+    clearLead:'10個のクリスタルを集めて、月夜の遺跡を踏破した。だが遺跡の奥から、灼けつくような熱気が吹き上がってくる…',
     look:{ night:true, sky:0x0d1630, fog:0x152140, fogNear:24, fogFar:84,
            hemiSky:0x93aaea, hemiGround:0x243244, hemiInt:0.95,
            sun:0xa9c2ff, sunInt:1.15, sunPos:[-34, 30, -22], fill:0x6f7fd0, fillInt:0.3,
-           exposure:1.22, env:0.4, grass:0x93a8cc, dirt:0xa6adcc, cloud:0x46527a, mountain:0x263250, firefly:0xcfd6ff } }
+           exposure:1.22, env:0.4, grass:0x93a8cc, dirt:0xa6adcc, cloud:0x46527a, mountain:0x263250, firefly:0xcfd6ff } },
+  { name:'灼熱の溶岩地帯', place:'溶岩地帯',
+    root:stage3Build.root, colliders:stage3Build.colliders, crystals:stage3Build.crystals, enemies:stage3Build.enemies,
+    crystalMat:M.crystal3, glow:0x6cc4ff,
+    groundMat:M.basaltGround, lava:lava3, lavaSafe:lavaSafe3,
+    clearTitle:'溶岩の地に光が灯った！',
+    clearLead:'10個のクリスタルを集めて、灼熱の溶岩地帯を踏破した。全ステージクリア、おめでとう！',
+    look:{ night:false, sky:0x2b100d, fog:0x4a1c12, fogNear:22, fogFar:88,
+           hemiSky:0xffa070, hemiGround:0xff5a1e, hemiInt:0.9,
+           sun:0xffb488, sunInt:1.3, sunPos:[20, 40, -30], fill:0xff5030, fillInt:0.35,
+           exposure:1.15, env:0.35, grass:0xffffff, dirt:0x7a6a66, cloud:0x3a2622, mountain:0x2a1614, firefly:0xffa24a } }
 ];
 /* back to stage 1 for the title screen */
 stageRoot = STAGES[0].root; colliders = STAGES[0].colliders; crystals = STAGES[0].crystals; enemies = STAGES[0].enemies;
@@ -2375,6 +2604,7 @@ function applyStage(idx){
   renderer.toneMappingExposure = L.exposure;
   scene.environmentIntensity = L.env;
   M.grass.color.setHex(L.grass); M.dirt.color.setHex(L.dirt);
+  ground.material = st.groundMat || M.grass;
   M.cloud.color.setHex(L.cloud); M.mountain.color.setHex(L.mountain);
   fireflies.material.color.setHex(L.firefly);
   nightSky.visible = L.night;
@@ -2387,7 +2617,7 @@ function startStage(idx){
   startGame();
   toast('ステージ' + (idx+1) + ' ― ' + STAGES[idx].name, 2400);
 }
-/* either stage can be picked from the title screen */
+/* any stage can be picked from the title screen */
 var btnStage2 = document.getElementById('btnStage2');
 function resetGame(){
   player.x = 0; player.z = 18; player.y = 0; player.vy = 0;
@@ -2409,6 +2639,7 @@ function resetGame(){
 }
 document.getElementById('btnStart').addEventListener('click', function(){ startStage(0); });
 btnStage2.addEventListener('click', function(){ startStage(1); });
+document.getElementById('btnStage3').addEventListener('click', function(){ startStage(2); });
 document.getElementById('btnAgain').addEventListener('click', function(){ startStage(stageIdx); });
 document.getElementById('btnNext').addEventListener('click', function(){ startStage((stageIdx + 1) % STAGES.length); });
 startOverlay.addEventListener('pointerdown', function(){ audio(); }, { once:true });
@@ -2562,6 +2793,34 @@ function checkPickups(){
   }
 }
 
+/* lava (stages that have a `lava` list): standing in it costs half a
+   heart and pops the player up and away — out of a pool, or toward the
+   nearer bank of a moat. Airborne players and bridges are safe. */
+var lavaHintShown = false;
+function checkLava(){
+  var st = STAGES[stageIdx], hz = st.lava;
+  if (!hz || player.y > 0.12 || invulnT > 0) return;
+  var i, dx, dz, d, sf = st.lavaSafe;
+  for (i=0;i<sf.length;i++){
+    dx = player.x - sf[i].x; dz = player.z - sf[i].z;
+    if (dx*dx + dz*dz < sf[i].r*sf[i].r) return;
+  }
+  for (i=0;i<hz.length;i++){
+    var h = hz[i];
+    dx = player.x - h.x; dz = player.z - h.z; d = Math.hypot(dx, dz);
+    if (d >= h.r - 0.2 || (h.inner && d <= h.inner + 0.2)) continue;
+    var fx = h.x, fz = h.z;
+    if (h.inner && d > 0.01){ var mid = (h.inner + h.r)/2; fx += dx/d*mid; fz += dz/d*mid; }
+    damagePlayer(fx, fz);
+    tone(820, 0, 0.28, 'sawtooth', 0.04, 180); /* sizzle */
+    if (state === 'playing'){
+      player.vy = 4.2; player.grounded = false;
+      if (!lavaHintShown){ lavaHintShown = true; toast('溶岩は熱い！ジャンプで飛び越えよう', 2200); }
+    }
+    return;
+  }
+}
+
 /* ================= main loop ================= */
 var last = performance.now();
 var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -2593,6 +2852,15 @@ function frame(now){
     }
     ffGeo.attributes.position.needsUpdate = true;
 
+    /* lava flow: slow drift of the shared texture plus a heat pulse */
+    if (STAGES[stageIdx].lava){
+      var lsp = reduceMotion ? 0.3 : 1;
+      lavaTex.offset.set(t*0.013*lsp, t*0.009*lsp);
+      M.lava.color.setScalar(0.9 + Math.sin(t*1.7)*0.1);
+      for (var li=0; li<lavaGlows.length; li++)
+        lavaGlows[li].spr.material.opacity = 0.26 + Math.sin(t*1.3*lsp + lavaGlows[li].phase)*0.08;
+    }
+
     updateEnemies(dt, t);
 
     if (state === 'title'){
@@ -2606,6 +2874,7 @@ function frame(now){
       if (shakeT > 0) shakeT -= dt;
       elTimer.textContent = fmtTime(elapsed);
       updatePlayer(dt);
+      checkLava();
       updateAvatar(dt, t);
       updateSword(dt, t);
       checkPickups();
