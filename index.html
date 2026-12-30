@@ -1327,103 +1327,207 @@ var armL = makeArm(0.37), armR = makeArm(-0.37);
 scene.add(avatar);
 var walkPhase = 0, moveBlend = 0;
 var spineTwist = 0, spineLean = 0; /* written by updateAvatar, read for head stabilisation */
+/* motion state carried between frames */
+var gaitSpeed = 0;            /* smoothed ground speed driving stride size */
+var airBlend = 0;             /* 0 on the ground .. 1 airborne (eased, never a snap) */
+var landSquash = 0;           /* knee-bend impulse on touchdown, decays */
+var wasGrounded = true, lastVy = 0;
+var leanRoll = 0, leanPitch = 0, prevFaceYaw = null, prevHSpeed = 0;
+var pelvisY = 1.02;           /* smoothed pelvis height */
+var hurtAnim = 0;             /* flinch impulse set by damagePlayer, decays */
+var THIGH_LEN = 0.44, SHIN_LEN = 0.36, SOLE_DROP = 0.225, HEEL_Z = 0.16, TOE_Z = 0.28;
+var _legA = { a:0, k:0, an:0 }, _legB = { a:0, k:0, an:0 };
 
-/* pose one leg through its three joints for a given gait phase.
-   phaseSign: +1 left, -1 right (legs run half a cycle apart). */
-function poseLeg(leg, ph, blend, airPose){
-  if (airPose){
-    /* tucked jump pose: front leg knee up, back leg trailing */
-    var front = (leg === legL);
-    leg.hip.rotation.x = front ? -0.55 : 0.45;
-    leg.knee.rotation.x = front ? 1.05 : 0.25;
-    leg.ankle.rotation.x = front ? -0.35 : 0.45;
-    return;
+/* one leg's joint angles for gait phase ph.
+   a = hip (negative: thigh forward), k = knee flexion, an = ankle.
+   The foot is FORWARD at sin(ph)=1 and travels forward while cos(ph)>0
+   (the swing); while cos(ph)<0 it is planted and pushed back (the
+   stance). The old pose had this inverted — the knee folded while the
+   foot was on the ground and straightened while it swung forward.
+   w = how much the character is moving (0..1), A = stride half-angle,
+   run = 0 walk .. 1 run. */
+function gaitLeg(out, ph, w, A, run){
+  var aScale = clamp(A / 0.6, 0.35, 1.25);
+  /* m runs -PI/2 .. 3PI/2 over one cycle: the first half is the swing
+     (x = 0..1), the second half the stance (y = 0..1) */
+  var m = (((ph + Math.PI * 0.5) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) - Math.PI * 0.5;
+  var swing = (m <= Math.PI * 0.5);
+  var x = swing ? (m + Math.PI * 0.5) / Math.PI : 1;
+  var y = swing ? 0 : (m - Math.PI * 0.5) / Math.PI;
+  /* thigh angle: a smooth sine through the forward swing, but a
+     straight ramp through the stance — a planted foot has to travel
+     back at a steady rate, or it visibly skates under the body */
+  var g = swing ? Math.sin(m) : 1 - 2 * y;
+  var a = (-A * g - 0.10 * run) * w;
+  var k, push, strike;
+  if (swing){
+    /* knee folds FAST right after toe-off (so the trailing foot lifts
+       clear instead of dragging) and is straight again for the heel
+       strike */
+    var x1 = 1 - x; x1 *= x1; x1 *= x1;
+    k = 0.05 + w * ((0.60 + 0.75 * run) * clamp(A / 0.6, 0.6, 1.25) * Math.sin(Math.PI * Math.pow(x, 0.6)) + 0.25 * aScale * x1);
+    push = x1;                 /* toes relax quickly after pushing off */
+    strike = x * x * x;        /* toes come up ahead of the heel strike */
+  } else {
+    /* stance: nearly straight, a small give as the weight comes over,
+       and the knee starts to unlock just before the foot leaves */
+    var y2 = y * y;
+    k = 0.05 + w * ((0.08 + 0.14 * run) * Math.sin(Math.PI * y) + 0.25 * aScale * y2 * y2);
+    push = y2 * y;             /* heel peels off late in the stance */
+    var y1 = 1 - y; y1 *= y1;
+    strike = y1 * y1;          /* sole slaps flat just after the heel lands */
   }
-  var s = Math.sin(ph), c = Math.cos(ph);
-  /* hip swings fore/aft */
-  leg.hip.rotation.x = -s * 0.58 * blend;
-  leg.hip.rotation.z = 0.02 * blend;
-  /* knee: bends most while the leg swings through from back to front,
-     almost straight at foot-strike, a little soft the rest of the time.
-     (knee flexion is +x: the shin folds backward) */
-  var swingThrough = clamp(-c, 0, 1);            /* peaks mid swing-through */
-  var lift = clamp(Math.sin(ph - 0.9), 0, 1);
-  leg.knee.rotation.x = (0.06 + swingThrough * 0.55 + lift * 0.45) * blend + 0.04;
-  /* ankle: counter-rotates so the foot stays near level, then pushes
-     off with the toes at the end of the stance */
-  var push = clamp(Math.sin(ph + 0.8), 0, 1);
-  leg.ankle.rotation.x = (s * 0.28 - push * 0.30) * blend - leg.knee.rotation.x * 0.35 * blend;
+  /* ankle: mostly keeps the sole level, plus the toe-off / heel-strike tilt */
+  var an = -(a + k) * 0.7 + w * (0.40 * push - 0.22 * strike) * aScale;
+  out.a = a; out.k = k; out.an = an;
+  return out;
 }
-function poseArm(arm, ph, blend, isSwordArm){
-  /* shoulder swings opposite the same-side leg */
-  arm.shoulder.rotation.x = Math.sin(ph) * 0.52 * blend + Math.sin(performance.now()/1000 * 1.8 + (isSwordArm ? 1 : 0)) * 0.03;
-  arm.shoulder.rotation.z = (arm === armL ? -0.10 : 0.10) + Math.sin(ph) * 0.04 * blend;
-  /* elbow: a natural carry bend that deepens as the arm swings forward,
-     so the forearm never hangs like a rigid stick */
+/* lowest point of a foot's sole, relative to the hip joint */
+function footLow(L){
+  var th = L.a + L.k + L.an, cs = Math.cos(th), sn = Math.sin(th);
+  var ankleY = -(THIGH_LEN * Math.cos(L.a) + SHIN_LEN * Math.cos(L.a + L.k));
+  return ankleY + Math.min(-SOLE_DROP * cs + HEEL_Z * sn, -SOLE_DROP * cs - TOE_Z * sn);
+}
+function applyLeg(leg, L){
+  leg.hip.rotation.x = L.a;
+  leg.hip.rotation.z = 0;
+  leg.knee.rotation.x = L.k;
+  leg.ankle.rotation.x = L.an;
+}
+function poseArm(arm, ph, w, A, run, isSwordArm, t){
+  /* shoulder swings opposite the same-side leg; the sword arm swings
+     less so the blade is carried, not waved */
+  var amp = clamp(A * 0.85, 0, 0.8) * (isSwordArm ? 0.6 : 1);
+  var out = (arm === armL ? 1 : -1);            /* +z rotation = away from the body for armL (+x) */
+  var breath = Math.sin(t * 1.7 + (isSwordArm ? 1 : 0));
+  arm.shoulder.rotation.x = (Math.sin(ph) * amp - 0.10 * run) * w + breath * 0.02;
+  arm.shoulder.rotation.z = out * (0.06 + breath * 0.012 + 0.05 * run * w) + Math.sin(ph) * 0.04 * w;
+  /* elbow: a natural carry bend when walking, folded toward 80-90
+     degrees when running, deepening as the arm swings forward */
   var fwd = clamp(-Math.sin(ph), 0, 1);
-  arm.elbow.rotation.x = -(0.38 + fwd * 0.45 * blend + (isSwordArm ? 0.18 : 0)) - 0.10 * blend;
-  arm.elbow.rotation.z = (arm === armL ? -0.06 : 0.06);
+  arm.elbow.rotation.x = -(0.32 + (isSwordArm ? 0.22 : 0) + w * (0.25 + 0.75 * run) + fwd * 0.35 * w);
+  arm.elbow.rotation.z = out * -0.06;
   /* wrist: slight lag behind the elbow, keeps the hand loose */
-  arm.wrist.rotation.x = Math.sin(ph - 0.6) * 0.14 * blend - 0.08;
+  arm.wrist.rotation.x = Math.sin(ph - 0.6) * 0.14 * w - 0.08;
 }
 
 function updateAvatar(dt, t){
   avatar.position.set(player.x, player.y, player.z);
+  var playing = (state === 'playing');
   var hSpeed = Math.hypot(player.vx, player.vz);
   /* The avatar faces where it is going, not where the camera looks:
      while moving it turns smoothly toward its velocity direction and
      keeps that heading when it stops — and also while swinging the
      sword, so an attack always goes in the direction the character
      itself is facing, never toward the camera. */
-  if (state === 'playing'){
+  if (playing){
     if (player.hasMoveInput && hSpeed > 0.7){
       player.faceYaw = dampAngle(player.faceYaw, Math.atan2(player.vx, player.vz), 11, dt);
     }
   }
   avatar.rotation.y = player.faceYaw;
-  var target = (state === 'playing' && player.grounded && hSpeed > 0.6) ? clamp(hSpeed/5, 0, 1) : 0;
-  moveBlend = lerp(moveBlend, target, clamp(dt*10, 0, 1));
-  if (moveBlend > 0.02) walkPhase += dt * (4.6 + hSpeed * 1.55);
-  var ph = walkPhase;
-  var airPose = (!player.grounded && state === 'playing');
+  var sdt = Math.max(dt, 0.0001);
 
-  /* --- pelvis: bob (twice per stride), lateral sway toward the stance
-         leg, and a small roll; the spine counter-rotates against it --- */
-  var bob = Math.abs(Math.sin(ph)) * 0.05 * moveBlend;
-  hipsGrp.position.y = PELVIS_Y - 0.015 + bob - (airPose ? 0.02 : 0);
-  hipsGrp.position.x = Math.sin(ph) * 0.035 * moveBlend;
-  hipsGrp.rotation.y = Math.sin(ph) * 0.09 * moveBlend;
-  hipsGrp.rotation.z = Math.sin(ph) * 0.045 * moveBlend;
+  /* --- how much, how big and how fast the gait is --- */
+  var moving = (playing && player.grounded && hSpeed > 0.6);
+  moveBlend = lerp(moveBlend, moving ? 1 : 0, clamp(dt * 9, 0, 1));
+  gaitSpeed = lerp(gaitSpeed, playing ? hSpeed : 0, clamp(dt * 8, 0, 1));
+  var w = moveBlend;
+  var A = clamp(0.17 + 0.09 * gaitSpeed, 0, 0.82);          /* stride grows with speed */
+  var run = clamp((gaitSpeed - 2.5) / 4.0, 0, 1); run = run * run * (3 - 2 * run);
+  var dash = clamp((gaitSpeed - 5.1) / 3.3, 0, 1);
+  /* cadence follows speed, so the planted foot roughly keeps up with
+     the ground instead of skating over it */
+  if (moveBlend > 0.02) walkPhase += dt * (7.4 + 0.98 * gaitSpeed);
+  var ph = walkPhase, s = Math.sin(ph), c = Math.cos(ph);
+
+  /* --- airborne / landing state, all eased --- */
+  var air = (!player.grounded && playing);
+  airBlend = lerp(airBlend, air ? 1 : 0, clamp(dt * (air ? 16 : 13), 0, 1));
+  if (playing && player.grounded && !wasGrounded){
+    landSquash = clamp(-lastVy / 5.4, 0.25, 1);              /* harder landing, deeper bend */
+  }
+  wasGrounded = player.grounded; lastVy = player.vy;
+  landSquash *= Math.exp(-7.5 * dt);
+  hurtAnim *= Math.exp(-5 * dt);
+  /* tuck: 1 while rising (knees up), 0 while falling (legs reach down) */
+  var tuck = clamp(0.5 + 0.5 * player.vy / 5.4, 0, 1);
+
+  /* --- legs: gait pose, blended into the air pose, plus the landing
+         bend (hip, knee and ankle bend together so the sole stays flat) --- */
+  var LL = gaitLeg(_legA, ph, w, A, run), LR = gaitLeg(_legB, ph + Math.PI, w, A, run);
+  LL.a = lerp(LL.a, -(0.25 + 0.45 * tuck), airBlend);
+  LL.k = lerp(LL.k, 0.35 + 0.85 * tuck, airBlend);
+  LL.an = lerp(LL.an, 0.25, airBlend);
+  LR.a = lerp(LR.a, 0.15 + 0.25 * tuck, airBlend);
+  LR.k = lerp(LR.k, 0.25 + 0.35 * tuck, airBlend);
+  LR.an = lerp(LR.an, 0.35, airBlend);
+  var q = landSquash * (1 - airBlend);
+  LL.a -= 0.70 * q; LL.k += 1.40 * q; LL.an -= 0.70 * q;
+  LR.a -= 0.70 * q; LR.k += 1.40 * q; LR.an -= 0.70 * q;
+  applyLeg(legL, LL); applyLeg(legR, LR);
+
+  /* --- pelvis height comes FROM the legs: it sits exactly high enough
+         for the lower foot to rest on the ground, so the body rises
+         over the planted leg and sinks at each step by itself (and the
+         feet no longer sit sunk into the ground). Running adds a short
+         flight between steps. --- */
+  var groundY = -Math.min(footLow(LL), footLow(LR)) + 0.07 * run * w * s * s;
+  /* (in the air the same rule keeps the lower foot at the body's
+     origin, so the feet meet the ground exactly at touchdown) */
+  pelvisY = lerp(pelvisY, groundY, clamp(dt * 45, 0, 1));
+  var idle = 1 - w;
+  var shift = Math.sin(t * 0.45) * idle;                     /* slow idle weight shift */
+  hipsGrp.position.y = pelvisY;
+  hipsGrp.position.x = c * 0.03 * w + shift * 0.018;         /* over the planted leg */
+  hipsGrp.rotation.y = s * 0.09 * w;                         /* hip follows its leg forward */
+  hipsGrp.rotation.z = c * 0.035 * w + shift * 0.012;
   spineGrp.position.y = hipsGrp.position.y;
   spineGrp.position.x = hipsGrp.position.x * 0.6;
-  spineTwist = -Math.sin(ph) * 0.11 * moveBlend;
-  spineLean = 0.10 * moveBlend + Math.sin(t * 1.6) * 0.012 + (airPose ? 0.14 : 0);
+  spineTwist = -s * (0.10 + 0.06 * run) * w;                 /* shoulders counter the hips */
+  spineLean = (0.06 + 0.14 * run + 0.08 * dash) * w + Math.sin(t * 1.7) * 0.012
+            + 0.12 * airBlend * tuck + 0.25 * q - 0.22 * hurtAnim;
   spineGrp.rotation.y = spineTwist;
   spineGrp.rotation.x = spineLean;
-  spineGrp.rotation.z = -Math.sin(ph) * 0.03 * moveBlend;
+  spineGrp.rotation.z = -hipsGrp.rotation.z * 0.8;
 
-  /* --- legs & arms through their joints --- */
-  poseLeg(legL, ph, moveBlend, airPose);
-  poseLeg(legR, ph + Math.PI, moveBlend, airPose);
-  if (airPose){
-    armL.shoulder.rotation.x = -0.85; armL.elbow.rotation.x = -0.55; armL.wrist.rotation.x = -0.1;
-    armL.shoulder.rotation.z = -0.28;
-  } else {
-    poseArm(armL, ph + Math.PI, moveBlend, false);
+  /* --- arms: gait pose eased into the air pose (up while rising, out
+         to the sides for balance while falling) --- */
+  poseArm(armL, ph + Math.PI, w, A, run, false, t);
+  poseArm(armR, ph, w, A, run, true, t);
+  if (airBlend > 0.001){
+    var ab = airBlend;
+    armL.shoulder.rotation.x = lerp(armL.shoulder.rotation.x, -0.25 - 0.60 * tuck, ab);
+    armL.shoulder.rotation.z = lerp(armL.shoulder.rotation.z, 0.30 + 0.25 * (1 - tuck), ab);
+    armL.elbow.rotation.x = lerp(armL.elbow.rotation.x, -0.55, ab);
+    armR.shoulder.rotation.x = lerp(armR.shoulder.rotation.x, -0.15 - 0.25 * tuck, ab);
+    armR.shoulder.rotation.z = lerp(armR.shoulder.rotation.z, -(0.20 + 0.20 * (1 - tuck)), ab);
+    armR.elbow.rotation.x = lerp(armR.elbow.rotation.x, -0.70, ab);
   }
-  /* right (sword) arm base pose; updateSword blends the swing over it */
-  if (airPose){
-    armR.shoulder.rotation.x = -0.4; armR.shoulder.rotation.z = 0.2;
-    armR.elbow.rotation.x = -0.7; armR.wrist.rotation.x = -0.1;
-  } else {
-    poseArm(armR, ph, moveBlend, true);
-  }
+  /* a hit makes both arms flare for a moment */
+  armL.shoulder.rotation.z += 0.30 * hurtAnim;
+  armR.shoulder.rotation.z -= 0.30 * hurtAnim;
+
+  /* --- whole-body lean: into turns, forward when speeding up, back
+         when braking (pivoting at the feet) --- */
+  if (prevFaceYaw === null) prevFaceYaw = player.faceYaw;
+  var yawRate = wrapAngle(player.faceYaw - prevFaceYaw) / sdt;
+  prevFaceYaw = player.faceYaw;
+  var accelF = (hSpeed - prevHSpeed) / sdt;
+  prevHSpeed = hSpeed;
+  var onGround = (playing && player.grounded);
+  var rollT = onGround ? clamp(-yawRate * 0.035 * clamp(hSpeed / 5, 0, 1.5), -0.20, 0.20) : 0;
+  var pitchT = onGround ? clamp(accelF * 0.006, -0.10, 0.10) : 0;
+  leanRoll = lerp(leanRoll, rollT, clamp(dt * 8, 0, 1));
+  leanPitch = lerp(leanPitch, pitchT, clamp(dt * 6, 0, 1));
+  avatarInner.rotation.z = leanRoll;
+  avatarInner.rotation.x = leanPitch;
 
   /* --- head stabilisation: counter the spine so the gaze stays level,
          with a soft lag so it feels attached, not bolted on --- */
   headGrp.rotation.y = -spineTwist * 0.7 + Math.sin(t*0.7)*0.05;
-  headGrp.rotation.x = -spineLean * 0.55 + Math.sin(ph * 2) * 0.02 * moveBlend;
-  headGrp.rotation.z = -hipsGrp.rotation.z * 0.6;
+  headGrp.rotation.x = -spineLean * 0.55 - leanPitch * 0.6 + Math.sin(ph * 2) * 0.02 * w - 0.12 * hurtAnim;
+  headGrp.rotation.z = -hipsGrp.rotation.z * 0.2 - leanRoll * 0.5;
 
   avatarInner.position.y = 0;
   /* outside play, updateSword does not run — fade the blade trail here
@@ -1754,6 +1858,7 @@ function damagePlayer(fromX, fromZ){
   playerHp--;
   invulnT = 0.9;
   shakeT = 0.3;
+  hurtAnim = 1; /* avatar flinches (see updateAvatar) */
   renderHearts();
   damageFlashEl.classList.add('on');
   setTimeout(function(){ damageFlashEl.classList.remove('on'); }, 130);
